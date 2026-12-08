@@ -135,6 +135,7 @@ const profile_t romProfiles[] {
 
 profile_t activeProfile; // the one and only instance
 uint8_t activeProfileId = 0;
+bool profileLoadFailed  = false; // an EEPROM profile failed its checksum at boot
 
 const uint8_t maxProfiles = 9; // a profile takes 32bytes, so 512bytes of eeprom holds over 10
 

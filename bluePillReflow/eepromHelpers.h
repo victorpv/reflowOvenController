@@ -63,10 +63,44 @@ bool loadParameters(uint8_t profile) {
 #endif
 }
 
+/*
+ * Reject the values a corrupt or hand-edited profile can hold but the stage
+ * machine cannot cope with: a zero soakDuration divides by zero when the soak
+ * ramp rate is computed, and a zero peakDuration silently skips the peak stage.
+ */
+void sanitiseProfile() {
+  if (activeProfile.soakDuration < 1) activeProfile.soakDuration = 1;
+  if (activeProfile.peakDuration < 1) activeProfile.peakDuration = 1;
+  if (activeProfile.soakTempA < 0)    activeProfile.soakTempA    = 0;
+  if (activeProfile.soakTempB < 0)    activeProfile.soakTempB    = 0;
+  if (activeProfile.peakTemp   < 0)   activeProfile.peakTemp     = 0;
+  if (activeProfile.rampUpRate   < 0.0f) activeProfile.rampUpRate   = 0.0f;
+  if (activeProfile.rampDownRate < 0.0f) activeProfile.rampDownRate = 0.0f;
+}
+
+/*
+ * Load a profile and make sure it is usable.
+ *
+ * loadParameters() returns false when the stored checksum does not match, which
+ * is what a blank or half-written slot looks like.  That result used to be
+ * discarded and the junk used as-is.  On a mismatch the built-in profile for that
+ * slot is substituted in RAM only, leaving the EEPROM copy alone so that a
+ * transient I2C error cannot destroy a good profile.
+ */
+bool loadProfileChecked(uint8_t profile) {
+  bool ok = loadParameters(profile);
+  if (!ok) {
+    const uint8_t n = sizeof(romProfiles) / sizeof(romProfiles[0]);
+    activeProfile = romProfiles[profile % n];
+  }
+  sanitiseProfile();
+  return ok;
+}
+
 void loadLastUsedProfile() {
   activeProfileId = (myEEPROM.read(offsetProfileNum) & 0xff);
   if (activeProfileId > maxProfiles) activeProfileId = maxProfiles;
-  loadParameters(activeProfileId);
+  profileLoadFailed = !loadProfileChecked(activeProfileId);
 }
 
 bool saveParameters(uint8_t profile) {

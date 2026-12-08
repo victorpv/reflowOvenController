@@ -492,6 +492,7 @@ void saveProfile(unsigned int targetProfile, bool quiet = false);
 void loadProfile(unsigned int targetProfile) {
   memoryFeedbackScreen(targetProfile, true);
   bool ok = loadParameters(targetProfile);
+  sanitiseProfile();   // never let a bad slot reach the stage machine
 
   if (!ok) {
     tft.fillScreen(GREEN);
