@@ -78,6 +78,22 @@ static const uint8_t  STALL_MIN_DUTY  = 50;     // heater duty (%) considered "d
 static const uint32_t STALL_WINDOW_MS = 60000;  // how long to wait for the oven to respond
 static const float    STALL_MIN_RISE  = 5.0;    // degrees it must gain in that window
 
+/*
+ * Independent watchdog.  loop() feeds it, so a firmware hang - a TFT or I2C
+ * stall, a menu state that never returns - resets the MCU instead of leaving
+ * the solid state relay driven by whatever the last timer interrupt wrote.
+ * 40 kHz LSI / 32 = 1250 Hz, reload 3000 -> 2.4 s.
+ */
+#define WITH_WATCHDOG 1
+static const uint16_t IWDG_RELOAD = 3000;
+
+#ifdef WITH_WATCHDOG
+#include <libmaple/iwdg.h>
+#define WDT_FEED() iwdg_feed()
+#else
+#define WDT_FEED() do { } while (0)
+#endif
+
 
 
 // see: https://www.compuphase.com/electronics/reflowsolderprofiles.htm  

@@ -302,6 +302,16 @@ void setup() {
     Serial.println("Reflow controller started");
 #endif
 
+    /*
+     * A watchdog reset leaves the GPIOs floating until setupPins() runs, and a
+     * floating gate driver can switch the element on.  Drive both outputs off
+     * before anything slow happens.
+     */
+    pinAsOutput(PIN_HEATER);
+    digitalWrite(PIN_HEATER, HEATER_OFF);
+    pinAsOutput(PIN_FAN);
+    digitalWrite(PIN_FAN, FAN_OFF);
+
     setupPins();
 
     setupTFT();
@@ -393,6 +403,14 @@ void setup() {
 
     attachInterrupt(INT_ZX, zeroCrossingIsr, RISING);
     delay(100);
+
+#ifdef WITH_WATCHDOG
+    /*
+     * Started last: the thermocouple stabilise loop above can block for seconds
+     * on its own, and the watchdog cannot be stopped once it is running.
+     */
+    iwdg_init(IWDG_PRE_32, IWDG_RELOAD);
+#endif
 }
 
 uint32_t lastCycleTicks;
@@ -485,6 +503,10 @@ void toggleAutoTune() {
 
 void loop(void) 
 {
+#ifdef WITH_WATCHDOG
+    iwdg_feed();   // nothing but a working loop() keeps the MCU out of reset
+#endif
+
     // --------------------------------------------------------------------------
     // zero-crossing fail-safe, part two: report a sustained loss.
     //
@@ -830,8 +852,10 @@ void loop(void)
                 Output = 0;
 #ifdef WITH_BEEPER
                 tone(PIN_BEEPER,BEEP_FREQ,500);  //End Beep
+                WDT_FEED();
                 delay(1500);
                 tone(PIN_BEEPER,BEEP_FREQ,500);
+                WDT_FEED();
                 delay(1500);
                 tone(PIN_BEEPER,BEEP_FREQ,1500);
 #endif

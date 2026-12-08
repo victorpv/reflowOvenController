@@ -170,8 +170,8 @@ void displayError(int error) {
   #ifdef WITH_BEEPER
     tone(PIN_BEEPER,BEEP_FREQ,2000);  //Error Beep
   #endif
-  while (1) { //  stop
-    ;
+  while (1) { //  stop, but keep the watchdog fed so the message stays up
+    WDT_FEED();
   }
 }
 
