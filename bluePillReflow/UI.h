@@ -138,6 +138,17 @@ void displayError(int error) {
     tft.setCursor(10, 75);
     tft.println("check connections");
   }
+  else if (error == ERROR_ZX_LOST) {
+    tft.println("Mains Sync Lost");
+    tft.setCursor(10, 30);
+    tft.println("No zero crossings");
+    tft.setCursor(10, 45);
+    tft.println("detected. Heater is");
+    tft.setCursor(10, 60);
+    tft.println("off. Check mains and");
+    tft.setCursor(10, 75);
+    tft.println("the ZX detector.");
+  }
   else {
     tft.println("Temperature");
     tft.setCursor(10, 30);
