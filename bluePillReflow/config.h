@@ -62,6 +62,22 @@ static const uint8_t NUM_TEMP_READINGS  = 5;
 static const uint8_t TC_ERROR_TOLERANCE = 5; // allow for n consecutive errors due to noisy power supply before bailing out
 static const float   TEMP_COMPENSATION  = 1.0; // correction factor to match temperature measured with other device
 
+/*
+ * Independent watchdog.  loop() feeds it, so a firmware hang - a TFT or I2C
+ * stall, a menu state that never returns - resets the MCU instead of leaving
+ * the solid state relay driven by whatever the last timer interrupt wrote.
+ * 40 kHz LSI / 32 = 1250 Hz, reload 3000 -> 2.4 s.
+ */
+#define WITH_WATCHDOG 1
+static const uint16_t IWDG_RELOAD = 3000;
+
+#ifdef WITH_WATCHDOG
+#include <libmaple/iwdg.h>
+#define WDT_FEED() iwdg_feed()
+#else
+#define WDT_FEED() do { } while (0)
+#endif
+
 
 
 // see: https://www.compuphase.com/electronics/reflowsolderprofiles.htm  
