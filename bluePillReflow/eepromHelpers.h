@@ -104,7 +104,6 @@ void loadLastUsedProfile() {
 }
 
 bool saveParameters(uint8_t profile) {
-#ifndef PIDTUNE
   uint16_t offset = profile * sizeof(profile_t);
 
 #ifdef WITH_CHECKSUM
@@ -113,7 +112,6 @@ bool saveParameters(uint8_t profile) {
 
   do {} while (!(eeprom_is_ready()));
   eeprom_write_block(&activeProfile, offset, sizeof(profile_t));
-#endif
   return true;
 }
 

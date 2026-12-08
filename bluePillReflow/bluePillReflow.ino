@@ -27,10 +27,15 @@
 
 #include "UI.h"
 
+/*
+ * The oven model and the relay autotune.  Included after globalDefs/helpers/
+ * eepromHelpers because it uses crc8() and the EEPROM helpers, and after UI.h
+ * because the menu only raises ovenTuneRequest - the run itself is started and
+ * serviced from loop(), where the PID object lives.
+ */
+#include "tuner.h"
 
-#ifdef PIDTUNE
-#include <PID_AutoTune_v0.h>
-#endif
+
 // ----------------------------------------------------------------------------
 volatile uint32_t    timerTicks       = 0;
 volatile uint8_t     phaseCounter     = 0;
@@ -59,15 +64,6 @@ uint32_t stateChangedTicks = 0;
 
 PID PID_1(&Input, &Output, &Setpoint, heaterPID.Kp, heaterPID.Ki, heaterPID.Kd, DIRECT);
 
-#ifdef PIDTUNE
-PID_ATune PIDTune(&Input, &Output);
-
-float  aTuneStep       =  50,
-    aTuneNoise      =   1,
-    aTuneStartValue =  50; // is set to Output, i.e. 0-100% of Heater
-
-unsigned int aTuneLookBack = 30;
-#endif
 
 /*************************************/
 
@@ -347,8 +343,14 @@ void setup() {
 
     loadFanSpeed();
     loadPID();
+    loadOvenModel();
 
-    PID_1.SetOutputLimits(0, 100); // max output 100%
+    /*
+     * The PID is a trim on top of the model's feed-forward, so it has to be able
+     * to subtract as well as add: a negative output means "less duty than the
+     * model asks for", which is how it corrects an oven that runs hot.
+     */
+    PID_1.SetOutputLimits(-100, 100);
     PID_1.SetSampleTime(PID_SAMPLE_TIME);
     PID_1.SetMode(AUTOMATIC);
 
@@ -478,34 +480,83 @@ void updateSetpoint(bool down = false) {
 
 // ----------------------------------------------------------------------------
 
-#ifdef PIDTUNE
-void toggleAutoTune() {
-    if(currentState != Tune) { //Set the output to the desired starting frequency.
-        currentState = Tune;
 
-        Output = aTuneStartValue;
-        PIDTune.SetNoiseBand(aTuneNoise);
-        PIDTune.SetOutputStep(aTuneStep);
-        PIDTune.SetLookbackSec((int)aTuneLookBack);
+// ----------------------------------------------------------------------------
+
+
+// ----------------------------------------------------------------------------
+
+/*
+ * What the autotune found.  Held on screen for a few seconds: the process
+ * display redraws as soon as the state machine moves to CoolDown.  The watchdog
+ * is fed during the wait, otherwise the blocking delay would reset the board.
+ */
+void showTuneResult(bool ok) {
+    tft.fillScreen(WHITE);
+    tft.setTextSize(1);
+    tft.setTextColor(BLACK, WHITE);
+    tft.setCursor(4, 4);
+
+    if (ok) {
+        tft.print("Autotune done");
+        tft.setCursor(4, 20);  tft.print("Kp ");  printFloat(heaterPID.Kp, 2);
+        tft.setCursor(4, 32);  tft.print("Ki ");  printFloat(heaterPID.Ki, 3);
+        tft.setCursor(4, 44);  tft.print("Kd ");  printFloat(heaterPID.Kd, 2);
+        tft.setCursor(4, 62);  tft.print("Ku ");  printFloat(ovenModel.ku, 1);
+        tft.print(" Pu "); printFloat(ovenModel.pu, 0); tft.print("s");
+        tft.setCursor(4, 74);  tft.print("Duty "); printFloat(ovenModel.dutyPerDeg, 1);
+        tft.print("%/C, ");
+        tft.print("max ramp ");
+        printFloat(maxFeasibleRate(activeProfile.peakTemp), 1);
+        tft.print("C/s");
     }
-    else { // cancel autotune
-        PIDTune.Cancel();
-        currentState = CoolDown;
+    else {
+        tft.print("Autotune failed");
+        tft.setCursor(4, 24);  tft.print("The oven did not");
+        tft.setCursor(4, 36);  tft.print("oscillate as expected,");
+        tft.setCursor(4, 48);  tft.print("so the gains and the");
+        tft.setCursor(4, 60);  tft.print("model were left as they");
+        tft.setCursor(4, 72);  tft.print("were.");
+    }
+
+    for (uint8_t i = 0; i < 8; i++) {
+        WDT_FEED();
+        delay(500);
     }
 }
-#endif // PIDTUNE
-
-// ----------------------------------------------------------------------------
-
-
-
-// ----------------------------------------------------------------------------
 
 void loop(void) 
 {
 #ifdef WITH_WATCHDOG
     iwdg_feed();   // nothing but a working loop() keeps the MCU out of reset
 #endif
+
+    // --------------------------------------------------------------------------
+    // autotune handover
+    //
+    // The menu only raises the request; the run is started here, because the PID
+    // object and the heater output mapping live in this file.
+    if (ovenTuneRequest) {
+        ovenTuneRequest = false;
+        startOvenTune();
+        trackErrorMax = 0;
+        Output = 0;
+        heaterValue = 0;
+        PID_1.SetMode(MANUAL);      // the tuner drives the element itself
+    }
+
+    /*
+     * Any other way out of Tune (a click turns it into CoolDown) must stop the
+     * element here: nothing else would, because the tuner is not being ticked.
+     */
+    if (ovenTuneActive() && currentState != Tune) {
+        ovenTuneCancel();
+        Output = 0;
+        heaterValue = 0;
+        PID_1.SetControllerDirection(REVERSE);
+        PID_1.SetTunings(fanPID.Kp, fanPID.Ki, fanPID.Kd);
+        PID_1.SetMode(AUTOMATIC);
+    }
 
     // --------------------------------------------------------------------------
     // zero-crossing fail-safe, part two: report a sustained loss.
@@ -727,13 +778,26 @@ void loop(void)
             stallActive = false;
         }
 
+        /*
+         * Profile tracking quality.  rampPos is where the profile says the oven
+         * should be, so the distance to the measured temperature is what
+         * "following the profile" actually means.  Reported when the cycle ends.
+         */
+        if (   currentState == RampToSoak || currentState == Soak
+            || currentState == RampUp     || currentState == Peak
+            || currentState == RampDown) {
+            float trackErr = averageT1 - rampPos;
+            if (trackErr < 0) trackErr = -trackErr;
+            if (trackErr > trackErrorMax) trackErrorMax = trackErr;
+        }
+
         switch (currentState) {
-#ifndef PIDTUNE
         case RampToSoak:
             if (stateChanged) {
                 lastCycleTicks = zeroCrossTicks;
                 stateChanged = false;
                 Output = 50;
+                trackErrorMax = 0;
                 PID_1.SetMode(AUTOMATIC);
                 PID_1.SetControllerDirection(DIRECT);
                 PID_1.SetTunings(heaterPID.Kp, heaterPID.Ki, heaterPID.Kd);
@@ -836,7 +900,6 @@ void loop(void)
                 currentState = CoolDown;
             }
             break;
-#endif
         case CoolDown:
             if (stateChanged) {
                 stateChanged = false;
@@ -860,35 +923,32 @@ void loop(void)
                 tone(PIN_BEEPER,BEEP_FREQ,1500);
 #endif
             }
+            break;
 
-#ifdef PIDTUNE
-        case Tune:
-        {
-            Setpoint = 210.0;
-            int8_t val = PIDTune.Runtime();
-            // PIDTune.setpoint = 210.0; // is private inside PIDTune
-
-            if (val != 0) {
+        case Tune: {
+            /*
+             * One relay-autotune step per control update.  It only returns when
+             * the run is over, one way or the other, so the oven is never left
+             * being driven by a tuner that has stopped thinking.
+             */
+            int8_t tuneResult = ovenTuneTick();
+            if (tuneResult != 0) {
+                Output = 0;
+                heaterValue = 0;
+                /*
+                 * The result screen blocks for a few seconds.  Kill the element
+                 * now, or it sits at whatever the last relay tick latched.
+                 */
+                Channels[CHANNEL_HEATER].target = 0;
+                digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_OFF);
+                PID_1.SetControllerDirection(REVERSE);
+                PID_1.SetTunings(fanPID.Kp, fanPID.Ki, fanPID.Kd);
+                PID_1.SetMode(AUTOMATIC);
+                showTuneResult(tuneResult > 0);
                 currentState = CoolDown;
             }
-
-            if (currentState != Tune) { // we're done, set the tuning parameters
-                heaterPID.Kp = PIDTune.GetKp();
-                heaterPID.Ki = PIDTune.GetKi();
-                heaterPID.Kd = PIDTune.GetKd();
-
-                savePID();
-
-                tft.setCursor(40, 40);
-                tft.print("Kp: "); tft.print((uint32_t)(heaterPID.Kp * 100));
-                tft.setCursor(40, 52);
-                tft.print("Ki: "); tft.print((uint32_t)(heaterPID.Ki * 100));
-                tft.setCursor(40, 64);
-                tft.print("Kd: "); tft.print((uint32_t)(heaterPID.Kd * 100));
-            }
+            break;
         }
-        break;
-#endif
         }
     }
 
@@ -903,29 +963,42 @@ void loop(void)
      * aborts every cooldown.
      */
 
-#ifndef PIDTUNE
     PID_1.Compute();
 
+    /*
+     * Feed-forward: the model knows what duty holds the setpoint and what extra
+     * buys the current ramp rate, so the PID only has to correct the difference.
+     * That is what keeps the integrator from winding up during a ramp.  With no
+     * model stored both terms are zero and this is a plain PID again.
+     */
+    float ff = feedForwardDuty(Setpoint, targetRate);
+
     // decides which control signal is fed to the output for this cycle
-    if (   currentState != RampDown
+    if (currentState == Tune) {
+        heaterValue = tuneDuty();     // the relay autotune owns the element
+        fanValue    = fanAssistSpeed;
+    }
+    else if (   currentState != RampDown
         && currentState != CoolDown
         && currentState != Settings
         && currentState != Complete
         && currentState != Idle
-        && currentState != Settings
         && currentState != Edit)
     {
-        heaterValue = Output;
+        float duty = Output + ff;
+        if (duty < 0.0f)   duty = 0.0f;
+        if (duty > 100.0f) duty = 100.0f;
+        heaterValue = (uint8_t)duty;
         fanValue = fanAssistSpeed;
     }
     else {
         heaterValue = 0;
-        fanValue = Output;
+        // cooling: the PID output is the fan, and it cannot be negative
+        float fan = Output;
+        if (fan < 0.0f)   fan = 0.0f;
+        if (fan > 100.0f) fan = 100.0f;
+        fanValue = (uint8_t)fan;
     }
-#else
-    heaterValue = Output;
-    fanValue = fanAssistSpeed;
-#endif
 
     Channels[CHANNEL_HEATER].target = heaterValue;
 
@@ -945,7 +1018,6 @@ void loop(void)
 
 
 void saveProfile(unsigned int targetProfile, bool quiet) {
-#ifndef PIDTUNE
     activeProfileId = targetProfile;
 
     if (!quiet) {
@@ -954,13 +1026,10 @@ void saveProfile(unsigned int targetProfile, bool quiet) {
     saveParameters(activeProfileId); // activeProfileId is modified by the menu code directly, this method is called by a menu action
 
     if (!quiet) delay(500);
-#endif
 }
 
 
-
 bool firstRun() { 
-#ifndef PIDTUNE
 #ifndef ALWAYS_FIRST_RUN
 
     // if all bytes of a profile in the middle of the eeprom space are 255, we assume it's a first run
@@ -971,7 +1040,6 @@ bool firstRun() {
             return false;
         }
     }
-#endif
 #endif
     return true;
 }

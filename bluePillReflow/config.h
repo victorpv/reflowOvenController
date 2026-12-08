@@ -5,12 +5,11 @@
 
 //#define ALWAYS_FIRST_RUN
 //#define FAKE_HW 1
-//#define PIDTUNE 1 // autotune wouldn't fit in the 28k available on my arduino pro micro.
+// PID autotuning is built in now: menu -> PID Settings -> Autotune Oven (see tuner.h).
 #define WITH_BEEPER // Enables Beeper
 //#define WITH_SERVO // Enables Lid opening Servo (not yet implemented)
 //#define SERIAL_VERBOSE
 #define WITH_CHECKSUM 1 // Check checksum in the profiles.
-//define PIDTUNE 1 // Allows autotuning of PID values.
 
 
 // run a calibration loop that measures how many timer ticks occur between 2 zero corssings
@@ -133,6 +132,60 @@ Experimental method to tune PID:
 
 
 
+
+/*
+ * Oven autotune, see tuner.h.
+ *
+ * The run holds the element fully on up to the lower working point, then bangs
+ * it on and off TUNE_HYST degrees either side of each working point and measures
+ * the resulting oscillation.  TUNE_CYCLES measured cycles per point are used
+ * (the first one is always discarded), so expect the whole run to take a while:
+ * a toaster oven's period is a minute or two, which is why the timeout is
+ * generous.  The worst case is bounded by the timeout, not by luck.
+ */
+static const uint8_t  TUNE_CYCLES           = 3;      // measured relay cycles per working point
+static const float    TUNE_HYST             = 4.0;    // degC either side of the working point
+static const uint8_t  TUNE_PEAK_MARGIN      = 10;     // degC below the profile peak for the upper point
+static const uint8_t  TUNE_HEAT_DUTY        = 100;    // % duty while heating to the first point
+static const float    TUNE_RELAY_STEP       = 50.0;   // half of the 0-100 % relay swing
+static const uint32_t TUNE_POINT_TIMEOUT_MS = 20UL * 60UL * 1000UL;
+
+/*
+ * Acceptance limits.  Outside these the oven did not behave like something a PID
+ * can hold, so the old gains and model are kept rather than replaced by noise.
+ */
+static const float TUNE_MIN_AMP           = 1.5;    // degC peak to peak; below this it is thermocouple noise
+static const float TUNE_MIN_PERIOD_S      = 10.0;   // s
+static const float TUNE_MIN_SLOPE         = 0.01;   // % duty per degC
+static const float TUNE_MIN_DUTY_PER_RATE = 1.0;    // % duty per degC/s
+static const float TUNE_MAX_DUTY_PER_RATE = 300.0;  // % duty per degC/s
+
+/*
+ * The cooling window at the end of the run.  The ramp gain is derived from how
+ * fast the oven sheds heat with the element off, over a window long enough that
+ * the thermocouple lag does not dominate it.  Ambient is only used to scale that
+ * measurement, so being a few degrees out costs a few percent on the ramp
+ * feed-forward and nothing else.
+ */
+static const uint32_t TUNE_COOL_MS    = 120UL * 1000UL;
+static const float    TUNE_MIN_COOL_DROP = 5.0;     // degC it has to shed in that window
+static const float    TUNE_AMBIENT       = 25.0;    // degC
+
+/*
+ * Gains from the ultimate gain and period (Tyreus-Luyben: Kp = Ku/3.2,
+ * Ti = 2.2 Pu, Td = Pu/6.3).  Deliberately slower than Ziegler-Nichols: an oven
+ * that overshoots its peak has to wait for the part to cool down again.
+ */
+static const float TUNE_KP_DIVISOR = 3.2;
+static const float TUNE_TI_FACTOR  = 2.2;
+static const float TUNE_TD_FACTOR  = 0.159;
+
+static const float TUNE_KP_MIN = 0.05;
+static const float TUNE_KP_MAX = 20.0;
+static const float TUNE_KI_MIN = 0.0001;
+static const float TUNE_KI_MAX = 5.0;
+/* Past this the derivative term turns the MAX6675's 0.25 degC resolution into duty jitter. */
+static const float TUNE_KD_MAX = 50.0;
 
 
 #endif // CONFIG_H

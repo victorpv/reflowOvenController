@@ -145,7 +145,9 @@ Compile the firmware (Sketch->Verify) to test everything is installed correctly.
 Now, choose the correct serial port from Tools->Serial Port and then upload the code.
 *Remember* that a standard compile will get stuck at "Calibrating..." without proper mains connection, so that zero crossing interrupts can occur.
 
-I could not fit PID Autotuning into the limited space of the Arduino in addition the normal code. So if you want to try to autotune you PID Loop, install the [PID_AutoTune] Library, `#define PIDTUNE 1` in the .ino file, then recompile and download do the Arduino.
+PID tuning is built in, it is not a compile-time mode. `PID Settings` -> `Autotune Oven`, then click to start. The controller heats to two temperatures taken from the active profile (soak temp B and just under the peak), then bangs the element fully on and fully off around each one and watches the oscillation. Expect several minutes per point: that is one period of the oven, and there is no way to see it sooner. It finishes with two minutes of cooling with the element off, which is how the ramp gain is measured. The run gives up safely after 20 minutes per point and leaves the old values in place.
+
+What it derives is more than three numbers. Besides Kp/Ki/Kd (from the ultimate gain and period, tuned for no overshoot rather than for speed) it measures the oven itself: the duty that holds each of the two temperatures, how that duty changes with temperature, and how much extra duty buys 1 degC/s of ramp. Those are used as a feed-forward in the control loop, so the PID only corrects the residual instead of having to discover the operating point from scratch on every ramp. That is what lets the oven follow a profile instead of chasing it, and the model is kept in EEPROM so it survives a power cycle.
 
 As all timing relies on Zero Crossing detection, you need to `#define FAKE_HW 1` and install [TimerThree] when you want to run without actual hardware *and/or* without mains connection.
 
@@ -154,8 +156,8 @@ Things to note
 ====================
 
 * The [MAX31855] does not like the thermocouple being grounded; It must be isolated from ground or earth.
-* The PID Loop must be tuned individually for each oven. It will *not* work out of the box. 
-* [PID Autotune] is not very useful, as it seems to be able to tune only to keep a specific temperature value, which is not what we do in a reflow oven. Also, at least my oven seems to be very non-linear when heating up.
+* The PID Loop must be tuned individually for each oven. It will *not* work out of the box: run `Autotune Oven` once, and again if you change oven, heater, SSR or thermocouple placement. The stored model describes the hardware it was measured on.
+* The autotune reports the fastest ramp the oven can hold near the peak of the profile. If the profile asks for more than that it will lag, no tuning can help, and the end of cycle screen shows the worst deviation so you can see by how much.
 * When rewiring inside your oven, use only wiring that can withstand high temperatures. I use silicone coated lace.
 * Do not solder wiring inside you oven, the temperature might desolder you joints. **Crimp everything.**
 * Use proper earth ground connection for your ovens chassis.

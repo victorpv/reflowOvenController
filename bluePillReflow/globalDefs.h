@@ -71,6 +71,21 @@ PID_t heaterPID = { FACTORY_KP, FACTORY_KI,  FACTORY_KD };
 PID_t fanPID    = { 1.00, 0.00, 0.00 };
 
 int idleTemp = 50; // the temperature at which to consider the oven safe to leave to cool naturally
+
+/*
+ * Autotune plumbing.  The menu only raises the request; loop() starts the run,
+ * because that is where the PID object and the output mapping live.
+ */
+bool  ovenTuneRequest = false;
+
+/*
+ * How closely the last run followed the profile: the worst distance between the
+ * oven and where the profile said it should be.  Shown when the cycle completes,
+ * so a tuning change can be judged by something other than memory.  Overshoot is
+ * part of it: in the Peak stage the profile is asking for peakTemp, so going
+ * over shows up here too.
+ */
+float trackErrorMax = 0;
 uint32_t startCycleZeroCrossTicks;
 volatile uint32_t zeroCrossTicks = 0;
 char buf[20]; // generic char buffer

@@ -148,6 +148,7 @@ void displayError(int error) {
     tft.println("off. Check mains and");
     tft.setCursor(10, 75);
     tft.println("the ZX detector.");
+  }
   else if (error == ERROR_OVERTEMP) {
     tft.println("Over Temperature");
     tft.setCursor(10, 30);
@@ -429,7 +430,6 @@ bool menu_editNumericalValue(const Menu::Action_t action) {
 // ----------------------------------------------------------------------------
 
 void factoryReset() {
-#ifndef PIDTUNE
   //makeDefaultProfile();
 
   tft.fillScreen(BLUE);
@@ -463,13 +463,11 @@ void factoryReset() {
   saveLastUsedProfile();
 
   delay(500);
-#endif
 }
 
 // ----------------------------------------------------------------------------
 
 bool menu_factoryReset(const Menu::Action_t action) {
-#ifndef PIDTUNE
   if (action == Menu::actionDisplay) {
     bool initial = currentState != Edit;
     currentState = Edit;
@@ -500,9 +498,54 @@ bool menu_factoryReset(const Menu::Action_t action) {
       return false;
     }
   }
-#endif // PIDTUNE
 }
 
+
+// ----------------------------------------------------------------------------
+
+/*
+ * Autotune entry.  Like factory reset it asks for a click first: the run heats
+ * the oven to two working points and takes several minutes.
+ */
+bool menu_autotune(const Menu::Action_t action) {
+  if (action == Menu::actionDisplay) {
+    bool initial = currentState != Edit;
+    currentState = Edit;
+
+    if (initial) {
+      tft.setTextColor(BLACK, WHITE);
+      tft.setTextSize(1);
+      tft.setCursor(10, tft.height()-38);
+      tft.print("Click to autotune");
+      tft.setCursor(10, tft.height()-28);
+      tft.print("Doubleclick to exit");
+    }
+  }
+
+  if (action == Menu::actionTrigger) {
+    /*
+     * Hand over to loop(): it starts the run on its next pass, drives the element
+     * and puts the PID back when the run ends.
+     */
+    menuExit(action);
+    ovenTuneRequest = true;
+    currentState = Tune;
+    initialProcessDisplay = false;
+    menuUpdateRequest = false;
+    return false;
+  }
+
+  if (action == Menu::actionParent) {
+    if (currentState == Edit) {
+      tft.fillRect(10, tft.height()-38, tft.width(), 20, WHITE);
+      currentState = Settings;
+      clearLastMenuItemRenderState();
+      return false;
+    }
+  }
+
+  return false;
+}
 
 void memoryFeedbackScreen(uint8_t profileId, bool loading) {
   tft.fillScreen(GREEN);
@@ -556,7 +599,6 @@ void loadProfile(unsigned int targetProfile) {
 // ----------------------------------------------------------------------------
 
 bool menu_saveLoadProfile(const Menu::Action_t action) {
-#ifndef PIDTUNE
   bool isLoad = MenuEngine.currentItem == &miLoadProfile;
 
   if (action == Menu::actionDisplay) {
@@ -612,23 +654,16 @@ bool menu_saveLoadProfile(const Menu::Action_t action) {
       return false;
     }
   }
-#endif // PIDTUNE
 }
 
 // ----------------------------------------------------------------------------
-
-void toggleAutoTune();
 
 bool menu_cycleStart(const Menu::Action_t action) {
   if (action == Menu::actionDisplay) {
     startCycleZeroCrossTicks = zeroCrossTicks;
     menuExit(action);
 
-#ifndef PIDTUNE    
     currentState = RampToSoak;
-#else
-    toggleAutoTune();
-#endif
     initialProcessDisplay = false;
     menuUpdateRequest = false;
   }
@@ -682,11 +717,7 @@ void renderMenuItem(const Menu::Item_t *mi, uint8_t pos) {
 
 MenuItem(miExit, "Menu", Menu::NullItem, Menu::NullItem, Menu::NullItem, miCycleStart, menuExit);
 
-#ifndef PIDTUNE
 MenuItem(miCycleStart,  "Start Cycle",  miEditProfile, Menu::NullItem, miExit, Menu::NullItem, menu_cycleStart);
-#else
-MenuItem(miCycleStart,  "Start Autotune",  miEditProfile, Menu::NullItem, miExit, Menu::NullItem, menu_cycleStart);
-#endif
 MenuItem(miEditProfile, "Edit Profile", miLoadProfile, miCycleStart,   miExit, miRampUpRate, menuDummy);
   MenuItem(miRampUpRate, "Ramp up  ",   miSoakTempA,      Menu::NullItem, miEditProfile, Menu::NullItem, menu_editNumericalValue);
   MenuItem(miSoakTempA,   "Soak temp A", miSoakTempB,      miRampUpRate,   miEditProfile, Menu::NullItem, menu_editNumericalValue);
@@ -698,11 +729,12 @@ MenuItem(miEditProfile, "Edit Profile", miLoadProfile, miCycleStart,   miExit, m
 MenuItem(miLoadProfile,  "Load Profile",  miSaveProfile,  miEditProfile, miExit, Menu::NullItem, menu_saveLoadProfile);
 MenuItem(miSaveProfile,  "Save Profile",  miFanSettings,  miLoadProfile, miExit, Menu::NullItem, menu_saveLoadProfile);
 MenuItem(miFanSettings,  "Fan Speed",  miPidSettings,  miSaveProfile, miExit, Menu::NullItem, menu_editNumericalValue);
-MenuItem(miPidSettings,  "PID Settings",  miFactoryReset, miFanSettings, miExit, miPidSettingP,  menuDummy);
+MenuItem(miPidSettings,  "PID Settings",  miAutotune, miFanSettings, miExit, miPidSettingP,  menuDummy);
   MenuItem(miPidSettingP,  "Heater Kp",  miPidSettingI, Menu::NullItem, miPidSettings, Menu::NullItem, menu_editNumericalValue);
   MenuItem(miPidSettingI,  "Heater Ki",  miPidSettingD, miPidSettingP,  miPidSettings, Menu::NullItem, menu_editNumericalValue);
   MenuItem(miPidSettingD,  "Heater Kd",  Menu::NullItem, miPidSettingI, miPidSettings, Menu::NullItem, menu_editNumericalValue);
-MenuItem(miFactoryReset, "Factory Reset", Menu::NullItem, miPidSettings, miExit, Menu::NullItem, menu_factoryReset);
+MenuItem(miAutotune,    "Autotune Oven",  miFactoryReset, miPidSettings, miExit, Menu::NullItem, menu_autotune);
+MenuItem(miFactoryReset, "Factory Reset", Menu::NullItem, miAutotune, miExit, Menu::NullItem, menu_factoryReset);
 
 // ----------------------------------------------------------------------------
 void drawInitialProcessDisplay()
@@ -716,15 +748,16 @@ void drawInitialProcessDisplay()
     tft.fillScreen(WHITE);
     tft.fillRect(0, 0, tft.width(), menuItemHeight, BLUE);
     tft.setCursor(1, 2);
-#ifndef PIDTUNE
     /*
      * TODO: print profile name
      */
-    tft.print("Profile ");
-    tft.print(activeProfileId);
-#else
-    tft.print("Tuning ");
-#endif
+    if (currentState == Tune) {
+      tft.print("Autotune");
+    }
+    else {
+      tft.print("Profile ");
+      tft.print(activeProfileId);
+    }
 
     tmp = h / (activeProfile.peakTemp * TEMPERATURE_WINDOW) * 100.0;
     pxPerC = tmp;
@@ -794,7 +827,6 @@ void updateProcessDisplay() {
 
   tft.setTextSize(1);
 
-#ifndef PIDTUNE
   // current state
   y -= 2;
   tft.setCursor(tft.width()-65, y);
@@ -809,12 +841,12 @@ void updateProcessDisplay() {
     casePrintState(RampDown);
     casePrintState(CoolDown);
     casePrintState(Complete);
+    case Tune: tft.print("Tuning"); break;
     default: tft.print((uint8_t)currentState); break;
   }
   tft.print("        "); // lazy: fill up space
 
   tft.setTextColor(BLACK, WHITE);
-#endif
 
   // set point
   y += 10;
@@ -861,13 +893,23 @@ void updateProcessDisplay() {
   tft.print((int)fanValue);
   tft.print('%');
 
-  tft.print(" \x12 "); // alternative: \x7f
-  printFloat(rampRate);
-  tft.print("\367C/s    ");
+  /*
+   * Once the cycle is done the ramp rate is meaningless: show how far the run
+   * strayed from the profile instead, which is what a tuning change is judged by.
+   */
+  if (currentState == Complete) {
+    tft.print(" err ");
+    printFloat(trackErrorMax);
+    tft.print("\367C  ");
+  }
+  else {
+    tft.print(" \x12 "); // alternative: \x7f
+    printFloat(rampRate);
+    tft.print("\367C/s    ");
+  }
 
 }
 // ----------------------------------------------------------------------------
-
 
 
 #endif // UI_H
