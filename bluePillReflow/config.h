@@ -69,6 +69,15 @@ static const float RAMP_MAX_LEAD        = 15.0; // degrees the setpoint may run 
 static const float RAMP_CUT_LEAD        = 3.0;  // ...and once the target is within one lookahead
 static const float RAMP_CUT_LOOKAHEAD_S = 10.0; // seconds of ramp travel that arms the reduced lead
 
+/*
+ * Runaway / stall guard thresholds, used by the checks in loop().
+ * Deliberately slack: a normal bake must not be able to trip them.
+ */
+static const float    OVERTEMP_MARGIN = 50.0;   // degrees above the profile peak before aborting
+static const uint8_t  STALL_MIN_DUTY  = 50;     // heater duty (%) considered "driving hard"
+static const uint32_t STALL_WINDOW_MS = 60000;  // how long to wait for the oven to respond
+static const float    STALL_MIN_RISE  = 5.0;    // degrees it must gain in that window
+
 
 
 // see: https://www.compuphase.com/electronics/reflowsolderprofiles.htm  

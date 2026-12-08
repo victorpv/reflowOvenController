@@ -44,6 +44,10 @@ static const uint8_t TIMER1_PERIOD_US = 100;
 static const uint16_t ZX_TIMEOUT_TICKS = 500;
 volatile bool         zeroCrossLost    = false;   // written by timerIsr()
 
+// heater stall detector state, see the guard in loop()
+static bool     stallActive = false;
+static uint32_t stallSince  = 0;
+static float    stallTemp   = 0;
 // ----------------------------------------------------------------------------
 uint32_t lastUpdate        = 0;
 uint32_t lastDisplayUpdate = 0;
@@ -656,6 +660,51 @@ void loop(void)
             else displayThermocoupleData(1, tft.height()-16);
         }
 
+        /*
+         * Runaway and element-failure guards.  These replace the two commented-out
+         * checks further down and are deliberately slack, so a normal bake cannot
+         * trip them.
+         */
+        if (   currentState == RampToSoak || currentState == Soak
+            || currentState == RampUp     || currentState == Peak
+            || currentState == RampDown)
+        {
+            /*
+             * Runaway: well above the profile peak, so something is heating when
+             * it should not be.
+             */
+            if (averageT1 > (float)activeProfile.peakTemp + OVERTEMP_MARGIN) {
+                abortWithError(ERROR_OVERTEMP);
+            }
+
+            /*
+             * Stall: the heater has been driven hard for a whole window and the
+             * oven has not warmed, so the element, the SSR or the thermocouple is
+             * not responding.  Duty is low or zero in the other states, which
+             * clears the detector.
+             */
+            if (heaterValue >= STALL_MIN_DUTY) {
+                if (!stallActive) {
+                    stallActive = true;
+                    stallSince  = millis();
+                    stallTemp   = averageT1;
+                }
+                else if (millis() - stallSince >= STALL_WINDOW_MS) {
+                    if ((averageT1 - stallTemp) < STALL_MIN_RISE) {
+                        abortWithError(ERROR_FOLLOW_HEAT);
+                    }
+                    stallSince = millis();
+                    stallTemp  = averageT1;
+                }
+            }
+            else {
+                stallActive = false;
+            }
+        }
+        else {
+            stallActive = false;
+        }
+
         switch (currentState) {
 #ifndef PIDTUNE
         case RampToSoak:
@@ -823,8 +872,12 @@ void loop(void)
     // if the thermocouple is wired backwards, temp goes DOWN when it increases
     // during cooling, the t962a lags a long way behind, hence the hugely lenient cooling allowance.
     // both of these errors are blocking and do not exit!
-    //if (Setpoint > Input + 50) abortWithError(10); // if we're 50 degree cooler than setpoint, abort
-    //if (Input > Setpoint + 50) abortWithError(20); // or 50 degrees hotter, also abort
+    /*
+     * The 50-degree following-error checks that used to live here are now the
+     * runaway / stall guards above the state machine: comparing against the
+     * ramping Setpoint aborts a legitimate ramp, and against a zeroed Setpoint it
+     * aborts every cooldown.
+     */
 
 #ifndef PIDTUNE
     PID_1.Compute();

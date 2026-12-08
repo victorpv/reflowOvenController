@@ -18,6 +18,10 @@
 
 #define NAME_LENGHT 12
 
+#define ERROR_FOLLOW_HEAT 10
+#define ERROR_FOLLOW_COOL 20
+#define ERROR_OVERTEMP    40
+
 /*
  * Fault codes for displayError().  Values 0-8 are MAX6675 status bits and get a
  * per-bit message; anything else selects one of the messages below.
