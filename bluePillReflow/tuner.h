@@ -138,6 +138,76 @@ void clearOvenModel(void) {
 }
 
 // ----------------------------------------------------------------------------
+// read-only page
+//
+// The model the feed-forward runs on, so the numbers can be checked against what
+// the oven actually does before anything is trusted to them.  Reached from
+// PID Settings.  It draws over the menu and blocks until the knob is pressed
+// again, so it feeds the watchdog while it waits - nothing else does.
+
+void showOvenModelPage(void) {
+    tft.fillScreen(WHITE);
+    tft.setTextSize(1);
+    tft.setTextColor(BLACK, WHITE);
+    tft.setCursor(4, 2);
+    tft.print("Oven model");
+
+    if (!modelValid()) {
+        tft.setTextSize(1);
+        tft.setCursor(4, 40);
+        tft.print("no model stored");
+        tft.setCursor(4, 56);
+        tft.print("run Autotune Oven");
+        tft.setCursor(4, 68);
+        tft.print("to measure this one");
+    }
+    else {
+        uint8_t y = 20;
+
+        tft.setCursor(4, y);  tft.print("ref temp");
+        tft.setCursor(64, y); printFloat(ovenModel.refTemp, 1); tft.print("\367C");
+        y += 12;
+
+        tft.setCursor(4, y);  tft.print("duty@ref");
+        tft.setCursor(64, y); printFloat(ovenModel.dutyAtRef, 1); tft.print("%");
+        y += 12;
+
+        tft.setCursor(4, y);  tft.print("duty/C");
+        tft.setCursor(64, y); printFloat(ovenModel.dutyPerDeg, 2); tft.print("%");
+        y += 12;
+
+        tft.setCursor(4, y);  tft.print("duty/rate");
+        tft.setCursor(64, y); printFloat(ovenModel.dutyPerRate, 1); tft.print("%/C/s");
+        y += 12;
+
+        tft.setCursor(4, y);  tft.print("Ku");
+        tft.setCursor(64, y); printFloat(ovenModel.ku, 1); tft.print("%/C");
+        y += 12;
+
+        tft.setCursor(4, y);  tft.print("Pu");
+        tft.setCursor(64, y); printFloat(ovenModel.pu, 0); tft.print("s");
+        y += 12;
+
+        // what this model says the oven can hold at the profile's peak
+        tft.setCursor(4, y);  tft.print("max ramp");
+        tft.setCursor(64, y); printFloat(maxFeasibleRate(activeProfile.peakTemp), 2); tft.print("C/s");
+    }
+
+    tft.setCursor(4, 140);
+    tft.print("click to go back");
+
+    // wait for the knob, keeping the watchdog fed: loop() is not running
+    Encoder.getValue();                 // drop rotation from the click that opened this
+    while (true) {
+        WDT_FEED();
+        ClickEncoder::Button b = Encoder.getButton();
+        if (b == ClickEncoder::Clicked || b == ClickEncoder::DoubleClicked) break;
+        Encoder.getValue();
+        delay(5);
+    }
+}
+
+// ----------------------------------------------------------------------------
 // relay autotune
 
 typedef enum {

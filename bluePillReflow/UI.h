@@ -434,6 +434,9 @@ bool menu_editNumericalValue(const Menu::Action_t action) {
 // the call is made through this declaration.
 void clearOvenModel(void);
 
+// Also in tuner.h: the read-only page that shows what the autotune measured.
+void showOvenModelPage(void);
+
 void factoryReset() {
   //makeDefaultProfile();
 
@@ -550,6 +553,24 @@ bool menu_autotune(const Menu::Action_t action) {
       clearLastMenuItemRenderState();
       return false;
     }
+  }
+
+  return false;
+}
+
+// ----------------------------------------------------------------------------
+
+/*
+ * Read-only: the stored oven model.  Menu::invoke() sends actionDisplay on the
+ * first click on an item and actionTrigger on the next one, so both open the
+ * page here: every click shows it.  The page itself returns on the next click,
+ * and the list is redrawn behind it.
+ */
+bool menu_ovenModel(const Menu::Action_t action) {
+  if (action == Menu::actionDisplay || action == Menu::actionTrigger) {
+    showOvenModelPage();
+    clearLastMenuItemRenderState();
+    menuUpdateRequest = true;
   }
 
   return false;
@@ -741,8 +762,9 @@ MenuItem(miPidSettings,  "PID Settings",  miAutotune, miFanSettings, miExit, miP
   MenuItem(miPidSettingP,  "Heater Kp",  miPidSettingI, Menu::NullItem, miPidSettings, Menu::NullItem, menu_editNumericalValue);
   MenuItem(miPidSettingI,  "Heater Ki",  miPidSettingD, miPidSettingP,  miPidSettings, Menu::NullItem, menu_editNumericalValue);
   MenuItem(miPidSettingD,  "Heater Kd",  Menu::NullItem, miPidSettingI, miPidSettings, Menu::NullItem, menu_editNumericalValue);
-MenuItem(miAutotune,    "Autotune Oven",  miFactoryReset, miPidSettings, miExit, Menu::NullItem, menu_autotune);
-MenuItem(miFactoryReset, "Factory Reset", Menu::NullItem, miAutotune, miExit, Menu::NullItem, menu_factoryReset);
+MenuItem(miAutotune,    "Autotune Oven",  miOvenModel,   miPidSettings, miExit, Menu::NullItem, menu_autotune);
+MenuItem(miOvenModel,   "Oven Model",  miFactoryReset, miAutotune, miExit, Menu::NullItem, menu_ovenModel);
+MenuItem(miFactoryReset, "Factory Reset", Menu::NullItem, miOvenModel, miExit, Menu::NullItem, menu_factoryReset);
 
 // ----------------------------------------------------------------------------
 void drawInitialProcessDisplay()
