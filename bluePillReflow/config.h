@@ -62,6 +62,13 @@ static const uint8_t NUM_TEMP_READINGS  = 5;
 static const uint8_t TC_ERROR_TOLERANCE = 5; // allow for n consecutive errors due to noisy power supply before bailing out
 static const float   TEMP_COMPENSATION  = 1.0; // correction factor to match temperature measured with other device
 
+/*
+ * Ramp limits, used by updateSetpoint().
+ */
+static const float RAMP_MAX_LEAD        = 15.0; // degrees the setpoint may run ahead of the oven
+static const float RAMP_CUT_LEAD        = 3.0;  // ...and once the target is within one lookahead
+static const float RAMP_CUT_LOOKAHEAD_S = 10.0; // seconds of ramp travel that arms the reduced lead
+
 
 
 // see: https://www.compuphase.com/electronics/reflowsolderprofiles.htm  

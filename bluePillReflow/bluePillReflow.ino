@@ -393,13 +393,54 @@ void updateRampSetpoint(bool down = false) {
 }
  */
 
+/*
+ * Ramp control.
+ *
+ * Setpoint used to be walked towards the stage target at targetRate no matter
+ * what the oven was doing.  A toaster oven cannot follow 2-3 degrees a second,
+ * so the error - and with it the integral term of PID_v1, which has no
+ * anti-windup of its own - grew for the whole ramp and then had to be unwound at
+ * the top.  That is where most of the overshoot comes from.
+ *
+ * rampPos is where the profile says we should be.  The PID sees Setpoint, held
+ * within reach of the measured temperature:
+ *
+ *   - lead:   Setpoint runs at most RAMP_MAX_LEAD degrees ahead of Input, so the
+ *             error the integrator can accumulate stays bounded;
+ *   - cut:    once one lookahead of ramp travel would reach the target, the lead
+ *             drops to RAMP_CUT_LEAD, so the last few degrees are approached with
+ *             a small steady error instead of a large one and less heat has to be
+ *             taken back out afterwards.  The lead is never zero: a zero error
+ *             leaves the oven coasting and can strand a stage short of its target.
+ *
+ * Stage transitions wait for rampPos, which the lead does not affect.
+ */
+static float rampPos    = 0;   // unconstrained ramp position
+static float rampTarget = 0;   // where the current ramp ends
+
+void startRamp(float target) {
+    rampPos    = Setpoint;
+    rampTarget = target;
+}
+
 void updateSetpoint(bool down = false) {
     if (zeroCrossTicks > lastCycleTicks + TICKS_PER_UPDATE) {
-        //float rate = (activeProfile.soakTempB-activeProfile.soakTempA)/(float)activeProfile.soakDuration;
-        //Setpoint += (rate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastSoakTicks)) * ((down) ? -1 : 1);
-        Setpoint += (targetRate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastCycleTicks)) * ((down) ? -1 : 1);
+        float step = targetRate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastCycleTicks);
+        rampPos += (down) ? -step : step;
         lastCycleTicks = zeroCrossTicks;
     }
+
+    if ((down) ? (rampPos < rampTarget) : (rampPos > rampTarget)) {
+        rampPos = rampTarget;
+    }
+
+    float lead = RAMP_MAX_LEAD;
+    if ((down) ? ((Input - targetRate * RAMP_CUT_LOOKAHEAD_S) <= rampTarget)
+               : ((Input + targetRate * RAMP_CUT_LOOKAHEAD_S) >= rampTarget)) {
+        lead = RAMP_CUT_LEAD;
+    }
+
+    Setpoint = (down) ? max(rampPos, Input - lead) : min(rampPos, Input + lead);
 }
 
 // ----------------------------------------------------------------------------
@@ -619,11 +660,12 @@ void loop(void)
                 tone(PIN_BEEPER,BEEP_FREQ,100);
 #endif
                 targetRate = activeProfile.rampUpRate;
+                startRamp(activeProfile.soakTempA);
             }
 
             updateSetpoint();
 
-            if (Setpoint >= activeProfile.soakTempA - 1) {
+            if (rampPos >= activeProfile.soakTempA - 1) {
                 currentState = Soak;
             }
             break;
@@ -634,6 +676,7 @@ void loop(void)
                 stateChanged = false;
                 Setpoint = activeProfile.soakTempA;
                 targetRate = (activeProfile.soakTempB-activeProfile.soakTempA)/(float)activeProfile.soakDuration;
+                startRamp(activeProfile.soakTempB);
             }
 
             /*
@@ -643,15 +686,12 @@ void loop(void)
              * whole soak duration with the heater frozen at its last duty cycle.
              */
             updateSetpoint();
-            if (Setpoint > activeProfile.soakTempB) {
-                Setpoint = activeProfile.soakTempB;
-            }
 
             /*
              * If we have been at least the minimum time in soak mode and have reached soakTemB
              * move to the next stage
              */
-            if ((Setpoint >= activeProfile.soakTempB) &&
+            if ((rampPos >= activeProfile.soakTempB) &&
                 (averageT1 >= activeProfile.soakTempB) &&
                 (zeroCrossTicks - stateChangedTicks >= (uint32_t)activeProfile.soakDuration * TICKS_PER_SEC)) {
                 currentState = RampUp;
@@ -662,15 +702,12 @@ void loop(void)
             if (stateChanged) {
                 stateChanged = false;
                 lastCycleTicks = zeroCrossTicks;
-                targetRate = min(2 * activeProfile.rampUpRate, 3); // changed to increase speed in rampup to peak
-                //targetRate = activeProfile.rampUpRate;
+                targetRate = min(2 * activeProfile.rampUpRate, 3.0f); // changed to increase speed in rampup to peak
+                startRamp(activeProfile.peakTemp);
             }
 
             /* Step once per update; never block loop() here (see Soak). */
             updateSetpoint();
-            if (Setpoint > activeProfile.peakTemp) {
-                Setpoint = activeProfile.peakTemp;
-            }
 
             /*
              * Switch to Peak stage when current temperature is within 5 degrees.
@@ -701,6 +738,7 @@ void loop(void)
                 PID_1.SetTunings(fanPID.Kp, fanPID.Ki, fanPID.Kd);
                 targetRate = activeProfile.rampDownRate;
                 Setpoint = activeProfile.peakTemp - 15; // get it all going with a bit of a kick! v sluggish here otherwise, too hot too long
+                startRamp(idleTemp);
 #ifdef WITH_BEEPER
                 tone(PIN_BEEPER,BEEP_FREQ,3000);  // Beep as a reminder that CoolDown starts (and maybe open up the oven door for fast enough cooldown)
 #endif
@@ -711,7 +749,7 @@ void loop(void)
 
             updateSetpoint(true);
 
-            if (Setpoint <= idleTemp) {
+            if (rampPos <= idleTemp) {
                 currentState = CoolDown;
             }
             break;
