@@ -576,7 +576,7 @@ void loop(void)
             if (stateChanged) {
                 stateChanged = false;
                 lastCycleTicks = zeroCrossTicks;
-                targetRate = min(2 * activeProfile.rampUpRate, 3); // changed to increase speed in rampup to peak
+                targetRate = min(2 * activeProfile.rampUpRate, 3.0f); // changed to increase speed in rampup to peak
                 //targetRate = activeProfile.rampUpRate;
             }
 
