@@ -35,6 +35,15 @@
 volatile uint32_t    timerTicks       = 0;
 volatile uint8_t     phaseCounter     = 0;
 static const uint8_t TIMER1_PERIOD_US = 100;
+
+/*
+ * Heater fail-safe: how long zeroCrossTicks may stay frozen before the
+ * zero-crossing signal is treated as lost.  500 ticks at 100 us = 50 ms,
+ * i.e. about five mains half-cycles at 50 Hz.
+ */
+static const uint16_t ZX_TIMEOUT_TICKS = 500;
+volatile bool         zeroCrossLost    = false;   // written by timerIsr()
+
 // ----------------------------------------------------------------------------
 uint32_t lastUpdate        = 0;
 uint32_t lastDisplayUpdate = 0;
@@ -193,7 +202,30 @@ void zeroCrossingIsr(void) {
 // timer interrupt handling
 
 void timerIsr(void) { // ticks with 100µS
-    static uint32_t lastTicks = 0;
+    static uint32_t lastTicks      = 0;
+    static uint32_t zxLastSeen     = 0;
+    static uint16_t zxStaleTicks   = 0;
+    static bool     zxFaultLatched = false;
+
+    /*
+     * Zero-crossing fail-safe.
+     *
+     * The wave packet state machine is driven entirely by zeroCrossingIsr(): that
+     * is what recomputes Channels[HEATER].next.  If the pulses stop, `next` is
+     * never updated again, the toggle condition below can never become true, and
+     * the SSR is left holding whatever it was last written as - which may be ON.
+     * Count how long zeroCrossTicks has been frozen and, past the timeout, drive
+     * the heater off and refuse to touch it again until the pulses return.
+     */
+    if (zeroCrossTicks != zxLastSeen) {
+        zxLastSeen   = zeroCrossTicks;
+        zxStaleTicks = 0;
+    }
+    else if (zxStaleTicks < ZX_TIMEOUT_TICKS) {
+        zxStaleTicks++;
+    }
+
+    zeroCrossLost = (zxStaleTicks >= ZX_TIMEOUT_TICKS);
 
     // phase control for the fan
     if (++phaseCounter > 90) {
@@ -208,12 +240,24 @@ void timerIsr(void) { // ticks with 100µS
     }
 
     // wave packet control for heater
-    if (Channels[CHANNEL_HEATER].next > lastTicks // FIXME: this looses ticks when overflowing
-        && timerTicks > Channels[CHANNEL_HEATER].next)
-    {
-        if (Channels[CHANNEL_HEATER].action) digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_OFF); //digitalWriteFast(Channels[CHANNEL_HEATER].pin, HIGH);
-        else digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_ON);//digitalWriteFast(Channels[CHANNEL_HEATER].pin, LOW);
-        lastTicks = timerTicks;
+    if (zeroCrossLost) {
+        // Latched off: one write on entry, and the toggle below is skipped
+        // entirely so nothing can turn the element back on.
+        if (!zxFaultLatched) {
+            digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_OFF);
+            zxFaultLatched = true;
+        }
+    }
+    else {
+        zxFaultLatched = false;
+
+        if (Channels[CHANNEL_HEATER].next > lastTicks // FIXME: this looses ticks when overflowing
+            && timerTicks > Channels[CHANNEL_HEATER].next)
+        {
+            if (Channels[CHANNEL_HEATER].action) digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_OFF); //digitalWriteFast(Channels[CHANNEL_HEATER].pin, HIGH);
+            else digitalWrite(Channels[CHANNEL_HEATER].pin, HEATER_ON);//digitalWriteFast(Channels[CHANNEL_HEATER].pin, LOW);
+            lastTicks = timerTicks;
+        }
     }
 
     // handle encoder + button
@@ -349,13 +393,54 @@ void updateRampSetpoint(bool down = false) {
 }
  */
 
+/*
+ * Ramp control.
+ *
+ * Setpoint used to be walked towards the stage target at targetRate no matter
+ * what the oven was doing.  A toaster oven cannot follow 2-3 degrees a second,
+ * so the error - and with it the integral term of PID_v1, which has no
+ * anti-windup of its own - grew for the whole ramp and then had to be unwound at
+ * the top.  That is where most of the overshoot comes from.
+ *
+ * rampPos is where the profile says we should be.  The PID sees Setpoint, held
+ * within reach of the measured temperature:
+ *
+ *   - lead:   Setpoint runs at most RAMP_MAX_LEAD degrees ahead of Input, so the
+ *             error the integrator can accumulate stays bounded;
+ *   - cut:    once one lookahead of ramp travel would reach the target, the lead
+ *             drops to RAMP_CUT_LEAD, so the last few degrees are approached with
+ *             a small steady error instead of a large one and less heat has to be
+ *             taken back out afterwards.  The lead is never zero: a zero error
+ *             leaves the oven coasting and can strand a stage short of its target.
+ *
+ * Stage transitions wait for rampPos, which the lead does not affect.
+ */
+static float rampPos    = 0;   // unconstrained ramp position
+static float rampTarget = 0;   // where the current ramp ends
+
+void startRamp(float target) {
+    rampPos    = Setpoint;
+    rampTarget = target;
+}
+
 void updateSetpoint(bool down = false) {
     if (zeroCrossTicks > lastCycleTicks + TICKS_PER_UPDATE) {
-        //float rate = (activeProfile.soakTempB-activeProfile.soakTempA)/(float)activeProfile.soakDuration;
-        //Setpoint += (rate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastSoakTicks)) * ((down) ? -1 : 1);
-        Setpoint += (targetRate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastCycleTicks)) * ((down) ? -1 : 1);
+        float step = targetRate / (float)TICKS_PER_SEC * (zeroCrossTicks - lastCycleTicks);
+        rampPos += (down) ? -step : step;
         lastCycleTicks = zeroCrossTicks;
     }
+
+    if ((down) ? (rampPos < rampTarget) : (rampPos > rampTarget)) {
+        rampPos = rampTarget;
+    }
+
+    float lead = RAMP_MAX_LEAD;
+    if ((down) ? ((Input - targetRate * RAMP_CUT_LOOKAHEAD_S) <= rampTarget)
+               : ((Input + targetRate * RAMP_CUT_LOOKAHEAD_S) >= rampTarget)) {
+        lead = RAMP_CUT_LEAD;
+    }
+
+    Setpoint = (down) ? max(rampPos, Input - lead) : min(rampPos, Input + lead);
 }
 
 // ----------------------------------------------------------------------------
@@ -385,6 +470,31 @@ void toggleAutoTune() {
 
 void loop(void) 
 {
+    // --------------------------------------------------------------------------
+    // zero-crossing fail-safe, part two: report a sustained loss.
+    //
+    // This check has to live outside the tick-gated block further down, because a
+    // lost zero crossing freezes zeroCrossTicks - which is exactly what that block
+    // waits on, so it would never run again.
+    //
+    static uint32_t zxLostSince = 0;
+    if (zeroCrossLost && currentState > UIMenuEnd && currentState != Complete) {
+        /*
+         * Only an actual run is aborted.  Sitting in the menu with no mains (bench
+         * work over USB) is harmless, because timerIsr() already holds the heater
+         * off for as long as the sync is missing.
+         */
+        if (zxLostSince == 0) {
+            zxLostSince = millis();
+        }
+        else if (millis() - zxLostSince > 1000) {
+            abortWithError(ERROR_ZX_LOST);   // displayError() halts
+        }
+    }
+    else {
+        zxLostSince = 0;
+    }
+
     // --------------------------------------------------------------------------
     // handle encoder
     //
@@ -470,10 +580,18 @@ void loop(void)
 
 
         if (tcStat > 0) {
-            thermocoupleErrorCount++;
+            /*
+             * Accumulate consecutive failures and abort once the tolerance is used
+             * up.  The old `else thermocoupleErrorCount = 0;` reset the counter on
+             * every failure below the threshold, so it could only ever reach 1 and
+             * abortWithError() was unreachable from here.
+             */
+            if (thermocoupleErrorCount < 255) {
+                thermocoupleErrorCount++;
+            }
             if ((thermocoupleErrorCount > TC_ERROR_TOLERANCE) && (currentState != Edit)) {
                 abortWithError(tcStat);
-            } else thermocoupleErrorCount = 0;
+            }
         }
         else {
             thermocoupleErrorCount = 0;
@@ -542,11 +660,12 @@ void loop(void)
                 tone(PIN_BEEPER,BEEP_FREQ,100);
 #endif
                 targetRate = activeProfile.rampUpRate;
+                startRamp(activeProfile.soakTempA);
             }
 
             updateSetpoint();
 
-            if (Setpoint >= activeProfile.soakTempA - 1) {
+            if (rampPos >= activeProfile.soakTempA - 1) {
                 currentState = Soak;
             }
             break;
@@ -557,17 +676,24 @@ void loop(void)
                 stateChanged = false;
                 Setpoint = activeProfile.soakTempA;
                 targetRate = (activeProfile.soakTempB-activeProfile.soakTempA)/(float)activeProfile.soakDuration;
+                startRamp(activeProfile.soakTempB);
             }
 
-            while (Setpoint < activeProfile.soakTempB){
-                updateSetpoint();
-            }
+            /*
+             * Step the setpoint once per update and return, so the PID, the
+             * thermocouple read and the display all keep running.  This used to be
+             * a `while (Setpoint < soakTempB)` spin that blocked loop() for the
+             * whole soak duration with the heater frozen at its last duty cycle.
+             */
+            updateSetpoint();
 
             /*
              * If we have been at least the minimum time in soak mode and have reached soakTemB
              * move to the next stage
              */
-            if ((averageT1 >= activeProfile.soakTempB) && (zeroCrossTicks - stateChangedTicks >= (uint32_t)activeProfile.soakDuration * TICKS_PER_SEC)) {
+            if ((rampPos >= activeProfile.soakTempB) &&
+                (averageT1 >= activeProfile.soakTempB) &&
+                (zeroCrossTicks - stateChangedTicks >= (uint32_t)activeProfile.soakDuration * TICKS_PER_SEC)) {
                 currentState = RampUp;
             }
             break;
@@ -578,11 +704,11 @@ void loop(void)
                 lastCycleTicks = zeroCrossTicks;
                 targetRate = min(2 * activeProfile.rampUpRate, 3.0f); // changed to increase speed in rampup to peak
                 //targetRate = activeProfile.rampUpRate;
+                startRamp(activeProfile.peakTemp);
             }
 
-            while (Setpoint < activeProfile.peakTemp){
-                updateSetpoint();
-            }
+            /* Step once per update; never block loop() here (see Soak). */
+            updateSetpoint();
 
             /*
              * Switch to Peak stage when current temperature is within 5 degrees.
@@ -613,6 +739,7 @@ void loop(void)
                 PID_1.SetTunings(fanPID.Kp, fanPID.Ki, fanPID.Kd);
                 targetRate = activeProfile.rampDownRate;
                 Setpoint = activeProfile.peakTemp - 15; // get it all going with a bit of a kick! v sluggish here otherwise, too hot too long
+                startRamp(idleTemp);
 #ifdef WITH_BEEPER
                 tone(PIN_BEEPER,BEEP_FREQ,3000);  // Beep as a reminder that CoolDown starts (and maybe open up the oven door for fast enough cooldown)
 #endif
@@ -623,7 +750,7 @@ void loop(void)
 
             updateSetpoint(true);
 
-            if (Setpoint <= idleTemp) {
+            if (rampPos <= idleTemp) {
                 currentState = CoolDown;
             }
             break;

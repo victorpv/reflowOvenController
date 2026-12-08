@@ -19,6 +19,11 @@
 #define NAME_LENGHT 12
 
 /*
+ * Fault codes for displayError().  Values 0-8 are MAX6675 status bits and get a
+ * per-bit message; anything else selects one of the messages below.
+ */
+#define ERROR_ZX_LOST     30
+/*
  * Main frequency.
  * This is important for the seconds calculations, which depend on Zero Cross ticks.
  */
