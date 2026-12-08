@@ -368,6 +368,14 @@ bool menu_editNumericalValue(const Menu::Action_t action) {
           if (MenuEngine.currentItem == &miFanSettings) {
               encAbsolute = constrain(encAbsolute,0,100);
           }
+          else if (MenuEngine.currentItem == &miSoakTime || MenuEngine.currentItem == &miPeakTime) {
+              /*
+               * Durations must stay at 1 second or more: soakDuration is a divisor
+               * when the soak ramp rate is computed, and a zero peak time skips the
+               * peak stage entirely.
+               */
+              encAbsolute = constrain(encAbsolute,1,280);
+          }
           else {
               encAbsolute = constrain(encAbsolute,0,280);
           }
