@@ -138,6 +138,17 @@ void displayError(int error) {
     tft.setCursor(10, 75);
     tft.println("check connections");
   }
+  else if (error == ERROR_OVERTEMP) {
+    tft.println("Over Temperature");
+    tft.setCursor(10, 30);
+    tft.println("Oven went above the");
+    tft.setCursor(10, 45);
+    tft.println("profile peak. Heater");
+    tft.setCursor(10, 60);
+    tft.println("is off. Check the SSR");
+    tft.setCursor(10, 75);
+    tft.println("and the profile.");
+  }
   else {
     tft.println("Temperature");
     tft.setCursor(10, 30);
