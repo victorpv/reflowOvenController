@@ -264,12 +264,18 @@ void timerIsr(void) { // ticks with 100µS
     if (!(timerTicks % 10)) {
         Encoder.service();
     }
+#ifdef FAKE_HW
     /*
-     * Fake zerocross
+     * Fake zero crossings, for bench testing without mains.  Only compiled in when
+     * FAKE_HW is defined in config.h: with the real detector connected this ran in
+     * parallel with it, which roughly doubled TICKS_PER_SEC and made every profile
+     * run about twice as fast.  It also kept zeroCrossTicks advancing after a real
+     * detector failure, which masked the fail-safe in timerIsr().
      */
     if (!(timerTicks % 83)) {
         zeroCrossingIsr();
     }
+#endif
 
     timerTicks++;
 
