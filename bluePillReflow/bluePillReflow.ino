@@ -852,8 +852,18 @@ void loop(void)
 
     Channels[CHANNEL_HEATER].target = heaterValue;
 
-    float fanTmp = (fanValue * 90.0) / 100.0 ; // 0-100% -> 0-90° phase control
-    Channels[CHANNEL_FAN].target = 90 - (uint8_t)fanTmp;
+    /*
+     * Fan speed.  fanValue is 0-100 % and timerIsr() holds the fan on while
+     * phaseCounter <= target over a 91-tick window, so a larger target is more
+     * on-time.  This was `90 - fanTmp`, which inverted the control: 0 % ran the
+     * fan flat out and 100 % stopped it.
+     *
+     * Resolution is one tick in 91 (about 1 %), so 0 % still leaves a single tick
+     * of conduction - far too short to drive a triac or turn a fan.
+     */
+    float fanTmp = (fanValue * 90.0) / 100.0; // 0-100% -> 0-90° phase control
+    if (fanTmp > 90.0) fanTmp = 90.0;         // fanValue is 0-100, so this is belt and braces
+    Channels[CHANNEL_FAN].target = (uint8_t)fanTmp;
 }
 
 
