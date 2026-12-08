@@ -1,0 +1,25 @@
+name: compile
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  libmaple-compile:
+    name: Compile Blue Pill firmware against libmaple STM32 core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi
+
+      - name: Compile gate
+        env:
+          # Blue Pill: STM32F103C8, 72MHz, generic STM32F103C variant.
+          VARIANT: generic_stm32f103c
+          MCU: MCU_STM32F103C8
+        run: bash ci/syntax-check.sh

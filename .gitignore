@@ -1,0 +1,2 @@
+# scratch directory used by ci/syntax-check.sh (cloned libmaple core + libraries)
+/.ci/

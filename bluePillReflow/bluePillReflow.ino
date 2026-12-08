@@ -13,7 +13,7 @@
 #include <PID_v1.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>            // PDQ: Core graphics library
-#include "TFT_ILI9163C\TFT_ILI9163C.h"
+#include "TFT_ILI9163C/TFT_ILI9163C.h"
 //#include "PDQ_ST7735_config.h"   // PDQ: ST7735 pins and other setup for this sketch
 //#include <PDQ_ST7735.h>          // PDQ: Hardware-specific driver library
 #include <Menu.h>
@@ -576,7 +576,7 @@ void loop(void)
             if (stateChanged) {
                 stateChanged = false;
                 lastCycleTicks = zeroCrossTicks;
-                targetRate = min(2 * activeProfile.rampUpRate, 3); // changed to increase speed in rampup to peak
+                targetRate = min(2 * activeProfile.rampUpRate, 3.0f); // changed to increase speed in rampup to peak
                 //targetRate = activeProfile.rampUpRate;
             }
 

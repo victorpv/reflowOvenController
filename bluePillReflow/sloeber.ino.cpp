@@ -11,7 +11,7 @@
 #include <PID_v1.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
-#include "TFT_ILI9163C\TFT_ILI9163C.h"
+#include "TFT_ILI9163C/TFT_ILI9163C.h"
 #include <Menu.h>
 #include <ClickEncoder.h>
 #include "max6675.h"
