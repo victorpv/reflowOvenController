@@ -256,10 +256,10 @@ void setup() {
 
     if (firstRun()) {
         factoryReset();
-        loadParameters(0);
+        profileLoadFailed = !loadProfileChecked(0);
     }
     else {
-        loadLastUsedProfile();
+        loadLastUsedProfile();   // falls back to the built-in profile if the CRC fails
     }
     thermocouple.begin(PIN_TC_CS, 0);
 
@@ -292,6 +292,11 @@ void setup() {
 
 #ifdef WITH_BEEPER
     tone(PIN_BEEPER,BEEP_FREQ,100);
+    if (profileLoadFailed) {
+        // the stored profile was unusable and the built-in one is in use
+        delay(150);
+        tone(PIN_BEEPER,BEEP_FREQ,500);
+    }
 #endif
 
 #ifdef WITH_SPLASH
