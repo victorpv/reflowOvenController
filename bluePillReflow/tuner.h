@@ -126,6 +126,17 @@ void loadOvenModel(void) {
     }
 }
 
+/*
+ * Wipe the model, in RAM and in EEPROM.  Factory reset has to leave the
+ * controller exactly as it shipped, and a stored model is not part of that: it
+ * describes one particular oven, so keeping it would keep the feed-forward.
+ */
+void clearOvenModel(void) {
+    ovenModel = ovenModel_t();    // magic 0, crc 0, everything else zero
+    do {} while (!(eeprom_is_ready()));
+    eeprom_write_block(&ovenModel, offsetOvenModel, sizeof(ovenModel_t));
+}
+
 // ----------------------------------------------------------------------------
 // relay autotune
 

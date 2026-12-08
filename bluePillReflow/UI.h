@@ -429,6 +429,11 @@ bool menu_editNumericalValue(const Menu::Action_t action) {
 
 // ----------------------------------------------------------------------------
 
+// Defined in tuner.h, which is included after this file because it needs the
+// loop's Input.  Factory reset has to drop the measured oven model as well, so
+// the call is made through this declaration.
+void clearOvenModel(void);
+
 void factoryReset() {
   //makeDefaultProfile();
 
@@ -458,6 +463,9 @@ void factoryReset() {
   heaterPID.Ki =  FACTORY_KI; //0.01;
   heaterPID.Kd = FACTORY_KD; //19.70;
   savePID();
+
+  // the measured oven model goes too, so a reset really is stock behaviour
+  clearOvenModel();
 
   activeProfileId = 0;
   saveLastUsedProfile();

@@ -31,7 +31,8 @@
  * The oven model and the relay autotune.  Included after globalDefs/helpers/
  * eepromHelpers because it uses crc8() and the EEPROM helpers, and after UI.h
  * because the menu only raises ovenTuneRequest - the run itself is started and
- * serviced from loop(), where the PID object lives.
+ * serviced from loop(), where the PID object lives.  UI.h sees clearOvenModel()
+ * through a forward declaration for the same reason.
  */
 #include "tuner.h"
 
