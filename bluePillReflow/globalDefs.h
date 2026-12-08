@@ -18,6 +18,10 @@
 
 #define NAME_LENGHT 12
 
+#define ERROR_FOLLOW_HEAT 10
+#define ERROR_FOLLOW_COOL 20
+#define ERROR_OVERTEMP    40
+
 /*
  * Main frequency.
  * This is important for the seconds calculations, which depend on Zero Cross ticks.
